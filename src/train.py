@@ -17,6 +17,7 @@ import numpy as np
 import pandas as pd
 import shap
 import tensorflow as tf
+from sklearn.calibration import CalibratedClassifierCV
 from sklearn.ensemble import IsolationForest, RandomForestClassifier
 from sklearn.linear_model import LinearRegression, LogisticRegression
 from sklearn.mixture import GaussianMixture
@@ -26,7 +27,13 @@ from tensorflow.keras.layers import Dense, Dropout, LSTM
 from tensorflow.keras.models import Sequential
 from xgboost import XGBClassifier, XGBRegressor
 
-from src.evaluate import classification_metrics, regression_metrics, summarize_crises
+from src.evaluate import (
+    classification_metrics,
+    evaluate_anomaly_proxy,
+    evaluate_gmm_diagnostics,
+    regression_metrics,
+    summarize_crises,
+)
 from src.features import (
     ANOMALY_COLS,
     FEATURE_COLS,
@@ -48,6 +55,28 @@ SEED = 42
 def set_seeds(seed: int = SEED) -> None:
     np.random.seed(seed)
     tf.random.set_seed(seed)
+
+
+def fit_chronological_calibrated_lr(
+    X_train: np.ndarray,
+    y_train: np.ndarray,
+    embargo: int = HORIZON,
+):
+    """Fit StandardScaler + LogisticRegression on earlier 80%, then Platt sigmoid on later 20% after embargo."""
+    cal_split = int(len(X_train) * 0.80)
+    cal_start = cal_split + embargo
+    X_base, y_base = X_train[:cal_split], y_train[:cal_split]
+    X_cal, y_cal = X_train[cal_start:], y_train[cal_start:]
+
+    cal_scaler = StandardScaler()
+    X_base_s = cal_scaler.fit_transform(X_base)
+    base_lr = LogisticRegression(max_iter=1000, random_state=SEED)
+    base_lr.fit(X_base_s, y_base)
+
+    X_cal_s = cal_scaler.transform(X_cal)
+    cal_lr = CalibratedClassifierCV(base_lr, method="sigmoid", cv="prefit")
+    cal_lr.fit(X_cal_s, y_cal)
+    return cal_lr, base_lr, cal_scaler
 
 
 def fit_gmm_regimes(X_train_regime: np.ndarray, X_eval_regime: np.ndarray | None = None):
@@ -118,7 +147,7 @@ def train_lstm_fold(
         X_tr_seq,
         y_tr_s,
         epochs=epochs,
-        batch_size=64,
+        batch_size=128,
         validation_split=0.15,
         shuffle=False,
         callbacks=[es],
@@ -173,9 +202,12 @@ def run_walk_forward(df_sup: pd.DataFrame, n_folds: int = 5) -> Dict[str, object
         X_tr_s = cls_scaler.fit_transform(X_tr)
         X_te_s = cls_scaler.transform(X_te)
 
-        lr_cls = LogisticRegression(class_weight="balanced", max_iter=1000, random_state=SEED)
-        lr_cls.fit(X_tr_s, y_tr_cls)
-        prob_lr = lr_cls.predict_proba(X_te_s)[:, 1]
+        lr_bal = LogisticRegression(class_weight="balanced", max_iter=1000, random_state=SEED)
+        lr_bal.fit(X_tr_s, y_tr_cls)
+        prob_lr_bal = lr_bal.predict_proba(X_te_s)[:, 1]
+
+        lr_cal, _, cal_scaler = fit_chronological_calibrated_lr(X_tr, y_tr_cls, embargo=HORIZON)
+        prob_lr_cal = lr_cal.predict_proba(cal_scaler.transform(X_te))[:, 1]
 
         rf_cls = RandomForestClassifier(
             n_estimators=250, max_depth=8, min_samples_leaf=5,
@@ -211,7 +243,7 @@ def run_walk_forward(df_sup: pd.DataFrame, n_folds: int = 5) -> Dict[str, object
         xgb_reg.fit(X_tr, y_tr_vol)
         pred_xgb_vol = np.maximum(xgb_reg.predict(X_te), 0.0)
 
-        pred_lstm_vol = train_lstm_fold(tr, y_tr_vol, te, y_te_vol, epochs=20)
+        pred_lstm_vol = train_lstm_fold(tr, y_tr_vol, te, y_te_vol, epochs=15)
 
         folds_out.append({
             "fold": fold + 1,
@@ -223,7 +255,8 @@ def run_walk_forward(df_sup: pd.DataFrame, n_folds: int = 5) -> Dict[str, object
             "n_test": int(len(te)),
             "anomaly_rate_pct": round(float(te_anom.mean() * 100.0), 2),
             "tail_shock": {
-                "logistic_baseline": classification_metrics(y_te_cls, prob_lr),
+                "logistic_balanced": classification_metrics(y_te_cls, prob_lr_bal),
+                "logistic_calibrated": classification_metrics(y_te_cls, prob_lr_cal, threshold=0.30),
                 "random_forest": classification_metrics(y_te_cls, prob_rf),
                 "xgboost": classification_metrics(y_te_cls, prob_xgb),
             },
@@ -245,7 +278,7 @@ def run_walk_forward(df_sup: pd.DataFrame, n_folds: int = 5) -> Dict[str, object
                 k: mean_metric("tail_shock", m, k)
                 for k in ("roc_auc", "pr_auc", "f1", "brier")
             }
-            for m in ("logistic_baseline", "random_forest", "xgboost")
+            for m in ("logistic_balanced", "logistic_calibrated", "random_forest", "xgboost")
         },
         "volatility_avg": {
             m: {
@@ -282,6 +315,10 @@ def train_and_save_all(raw_path: Path = RAW_MARKET_PATH) -> Dict[str, object]:
     gmm, gmm_scaler, gmm_mapping, all_regimes = fit_gmm_regimes(
         df_sup[REGIME_COLS].values, df_latest[REGIME_COLS].values
     )
+    gmm_diag = evaluate_gmm_diagnostics(
+        gmm_scaler.transform(df_sup[REGIME_COLS].values),
+        gmm.predict(gmm_scaler.transform(df_sup[REGIME_COLS].values)),
+    )
 
     X_all = df_sup[FEATURE_COLS].values
     y_cls = df_sup["fwd_tail_shock"].values
@@ -296,10 +333,8 @@ def train_and_save_all(raw_path: Path = RAW_MARKET_PATH) -> Dict[str, object]:
     )
     xgb_cls.fit(X_all, y_cls)
 
-    cls_scaler = StandardScaler()
-    X_all_s = cls_scaler.fit_transform(X_all)
-    lr_cls = LogisticRegression(class_weight="balanced", max_iter=1000, random_state=SEED)
-    lr_cls.fit(X_all_s, y_cls)
+    lr_cal, lr_base, cls_scaler = fit_chronological_calibrated_lr(X_all, y_cls, embargo=HORIZON)
+    X_all_s = cls_scaler.transform(X_all)
 
     xgb_vol = XGBRegressor(
         n_estimators=250, max_depth=4, learning_rate=0.05,
@@ -310,9 +345,9 @@ def train_and_save_all(raw_path: Path = RAW_MARKET_PATH) -> Dict[str, object]:
     har = LinearRegression()
     har.fit(df_sup[HAR_COLS].values, y_vol)
 
-    # SHAP global importance on tail-shock classifier
-    explainer = shap.TreeExplainer(xgb_cls)
-    shap_vals = explainer.shap_values(X_all[-1000:])
+    # SHAP global importance on primary LogisticRegression model (LinearExplainer)
+    explainer = shap.LinearExplainer(lr_base, X_all_s[-1000:])
+    shap_vals = explainer.shap_values(X_all_s[-1000:])
     mean_abs_shap = np.abs(shap_vals).mean(axis=0)
     shap_importance = {
         col: round(float(val), 5)
@@ -322,18 +357,19 @@ def train_and_save_all(raw_path: Path = RAW_MARKET_PATH) -> Dict[str, object]:
     # Live reading on latest available trading day
     latest_row = df_latest.iloc[-1]
     latest_X = df_latest[FEATURE_COLS].iloc[[-1]].values
+    latest_X_s = cls_scaler.transform(latest_X)
     latest_iso_s = iso_scaler.transform(df_latest[ANOMALY_COLS].iloc[[-1]].values)
     latest_anom_score = float(-iso.score_samples(latest_iso_s)[0])
     latest_is_anom = bool(iso.predict(latest_iso_s)[0] == -1)
-    latest_tail_prob = float(xgb_cls.predict_proba(latest_X)[0, 1])
+    latest_tail_prob = float(lr_cal.predict_proba(latest_X_s)[0, 1])
     latest_vol_xgb = float(max(xgb_vol.predict(latest_X)[0], 0.0))
     latest_vol_har = float(max(har.predict(df_latest[HAR_COLS].iloc[[-1]].values)[0], 0.0))
 
-    # Recent 60 trading days for dashboard table
+    # Recent 60 trading days for dashboard chart & table
     recent_df = df_latest.tail(60).copy()
     recent_df["regime"] = all_regimes[-len(recent_df) :]
-    recent_df["tail_shock_prob"] = xgb_cls.predict_proba(recent_df[FEATURE_COLS].values)[:, 1]
-    recent_df["pred_fwd_vol_5"] = np.maximum(xgb_vol.predict(recent_df[FEATURE_COLS].values), 0.0)
+    recent_df["tail_shock_prob"] = lr_cal.predict_proba(cls_scaler.transform(recent_df[FEATURE_COLS].values))[:, 1]
+    recent_df["pred_fwd_vol_5"] = np.maximum(har.predict(recent_df[HAR_COLS].values), 0.0)
     recent_records = [
         {
             "date": r["date"].strftime("%Y-%m-%d"),
@@ -350,9 +386,16 @@ def train_and_save_all(raw_path: Path = RAW_MARKET_PATH) -> Dict[str, object]:
 
     # Save model bundles
     joblib.dump({"model": iso, "scaler": iso_scaler, "features": ANOMALY_COLS}, MODEL_DIR / "isolation_forest.pkl")
-    joblib.dump({"model": gmm, "scaler": gmm_scaler, "features": REGIME_COLS, "mapping": gmm_mapping}, MODEL_DIR / "gmm_regime.pkl")
+    joblib.dump({"model": gmm, "scaler": gmm_scaler, "features": REGIME_COLS, "mapping": gmm_mapping, "diagnostics": gmm_diag}, MODEL_DIR / "gmm_regime.pkl")
     joblib.dump({"model": xgb_cls, "features": FEATURE_COLS, "threshold_pct": TAIL_CRASH_THRESHOLD_PCT}, MODEL_DIR / "xgb_tail_shock.pkl")
-    joblib.dump({"model": lr_cls, "scaler": cls_scaler, "features": FEATURE_COLS, "threshold_pct": TAIL_CRASH_THRESHOLD_PCT}, MODEL_DIR / "lr_tail_shock.pkl")
+    joblib.dump({
+        "model": lr_cal,
+        "linear_model": lr_base,
+        "scaler": cls_scaler,
+        "shap_background": X_all_s[-500:],
+        "features": FEATURE_COLS,
+        "threshold_pct": TAIL_CRASH_THRESHOLD_PCT,
+    }, MODEL_DIR / "lr_tail_shock.pkl")
     joblib.dump({"model": xgb_vol, "har": har, "features": FEATURE_COLS, "har_features": HAR_COLS}, MODEL_DIR / "xgb_volatility.pkl")
 
     results = {
@@ -372,6 +415,8 @@ def train_and_save_all(raw_path: Path = RAW_MARKET_PATH) -> Dict[str, object]:
             "folds": wf["folds"],
             "summary": wf["summary"],
         },
+        "gmm_diagnostics": gmm_diag,
+        "anomaly_proxy_eval": evaluate_anomaly_proxy(wf["oos_df"]),
         "shap_importance": shap_importance,
         "crisis_anatomy_oos": summarize_crises(wf["oos_df"]),
         "latest_reading": {

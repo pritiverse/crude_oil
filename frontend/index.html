@@ -3,36 +3,66 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Crude Oil Shock & Volatility Monitor</title>
+  <title>Crude Oil Shock &amp; Volatility Monitor</title>
   <style>
     :root { color-scheme: dark; font-family: Inter, system-ui, sans-serif; background:#0b1220; color:#e6edf7; }
-    body { max-width:1150px; margin:0 auto; padding:28px; }
-    h1 { margin-bottom:4px; } h2 { font-size:1.1rem; margin-top:0; }
-    .muted { color:#91a0b8; font-size:.9rem; }
-    .grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(190px,1fr)); gap:14px; margin:18px 0; }
-    .card { background:#131e31; border:1px solid #263754; border-radius:12px; padding:18px; margin-bottom:14px; }
-    .value { font-size:1.45rem; font-weight:700; margin-top:6px; }
-    table { width:100%; border-collapse:collapse; font-size:.9rem; }
-    th,td { text-align:left; padding:8px; border-bottom:1px solid #263754; }
+    body { max-width:1180px; margin:0 auto; padding:26px; }
+    h1 { margin-bottom:4px; } h2 { font-size:1.05rem; margin:0 0 10px 0; }
+    .muted { color:#91a0b8; font-size:.88rem; }
+    .grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(175px,1fr)); gap:12px; margin:16px 0; }
+    .two-col { display:grid; grid-template-columns:repeat(auto-fit,minmax(360px,1fr)); gap:14px; }
+    .card { background:#131e31; border:1px solid #263754; border-radius:12px; padding:16px; margin-bottom:14px; }
+    .value { font-size:1.4rem; font-weight:700; margin-top:5px; }
+    table { width:100%; border-collapse:collapse; font-size:.86rem; }
+    th,td { text-align:left; padding:7px 8px; border-bottom:1px solid #263754; }
     .ok { color:#62e6b5; } .warn { color:#ffbd69; } .error { color:#ff7181; }
-    form { display:grid; grid-template-columns:repeat(auto-fit,minmax(150px,1fr)); gap:10px; }
-    label { color:#91a0b8; font-size:.82rem; }
+    form { display:grid; grid-template-columns:repeat(auto-fit,minmax(145px,1fr)); gap:10px; }
+    label { color:#91a0b8; font-size:.8rem; }
     input,button { width:100%; box-sizing:border-box; padding:9px; margin-top:4px; border-radius:7px; border:1px solid #395276; background:#0b1220; color:#e6edf7; }
     button { background:#2864c7; border:0; cursor:pointer; font-weight:700; }
-    pre { white-space:pre-wrap; word-break:break-word; color:#b9c8df; font-size:.85rem; }
+    svg { width:100%; height:auto; display:block; }
+    .tooltip { position:fixed; pointer-events:none; background:#0b1220; border:1px solid #4c6b99; border-radius:8px; padding:8px 10px; font-size:.8rem; display:none; z-index:20; }
+    .bar-row { display:grid; grid-template-columns:150px 1fr 64px; align-items:center; gap:10px; margin:6px 0; font-size:.84rem; }
+    .bar-track { background:#0b1220; border-radius:6px; height:12px; overflow:hidden; }
+    .bar-fill { height:100%; border-radius:6px; }
+    details { margin-top:10px; } summary { cursor:pointer; color:#91a0b8; font-size:.84rem; }
+    pre { white-space:pre-wrap; word-break:break-word; color:#b9c8df; font-size:.82rem; }
   </style>
 </head>
 <body>
   <h1>Crude Oil Shock &amp; Volatility Monitor</h1>
-  <div class="muted">Real FRED daily data (Brent, WTI, VIX, 10Y Treasury) · Leakage-free walk-forward validation with 5-day embargo</div>
+  <div class="muted">Real FRED daily data · Leakage-free walk-forward validation (5-day embargo) · Calibrated Logistic Regression + Linear SHAP</div>
   <div id="status" class="card" style="margin-top:14px">Loading…</div>
 
   <section class="grid" id="summary"></section>
 
   <section class="card">
-    <h2>Walk-Forward Model vs. Baseline Comparison (5 Expanding Folds)</h2>
-    <div id="benchmarks">Loading…</div>
+    <h2>60-Day Brent Spot Price ($) &amp; 5-Day Tail-Shock Probability (%)</h2>
+    <div class="muted" style="margin-bottom:8px">Hover points for daily regime, Brent spot, calibrated tail-shock probability, and HAR-RV volatility forecast.</div>
+    <div id="ts-chart">Loading…</div>
   </section>
+
+  <div class="two-col">
+    <section class="card">
+      <h2>Walk-Forward Volatility Forecast (RMSE %, Lower = Better)</h2>
+      <div id="vol-chart">Loading…</div>
+    </section>
+    <section class="card">
+      <h2>Walk-Forward Tail-Shock Models (ROC-AUC &amp; Brier)</h2>
+      <div id="cls-chart">Loading…</div>
+    </section>
+  </div>
+
+  <div class="two-col">
+    <section class="card">
+      <h2>GMM Cluster &amp; Isolation Forest Proxy Diagnostics</h2>
+      <div id="diag-box">Loading…</div>
+    </section>
+    <section class="card">
+      <h2>Global Linear SHAP Drivers (Tail-Shock Model)</h2>
+      <div id="shap-global">Loading…</div>
+    </section>
+  </div>
 
   <section class="card">
     <h2>Scenario / Date Risk Prediction (<code>POST /api/predict</code>)</h2>
@@ -45,47 +75,111 @@
       <label>10Y Yield<input name="treasury_10y" type="number" step="any" placeholder="latest"></label>
       <div><label>&nbsp;</label><button type="submit">Run Risk Check</button></div>
     </form>
-    <pre id="prediction">Submit to call /api/predict.</pre>
+    <div id="prediction-viz" style="margin-top:14px"></div>
+    <details><summary>Raw API JSON</summary><pre id="prediction">Submit to call /api/predict.</pre></details>
   </section>
 
-  <section class="card">
-    <h2>Recent Trading Days</h2>
-    <div id="recent">Loading…</div>
-  </section>
+  <div id="tooltip" class="tooltip"></div>
 
   <script>
     const get = (url) => fetch(url).then(r => { if (!r.ok) throw new Error(`${r.status} ${r.statusText}`); return r.json(); });
     const esc = (v) => String(v ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+    const tip = document.querySelector('#tooltip');
+
+    function renderTimeSeries(rows) {
+      if (!rows || !rows.length) return;
+      const w = 960, h = 230, pad = { l: 46, r: 46, t: 16, b: 28 };
+      const pw = w - pad.l - pad.r, ph = h - pad.t - pad.b;
+      const prices = rows.map(r => r.brent_usd);
+      const pMin = Math.min(...prices) * 0.97, pMax = Math.max(...prices) * 1.03;
+      const x = (i) => pad.l + (i / Math.max(rows.length - 1, 1)) * pw;
+      const yP = (p) => pad.t + (1 - (p - pMin) / Math.max(pMax - pMin, 1e-6)) * ph;
+      const yProb = (pr) => pad.t + (1 - Math.min(Math.max(pr, 0), 1)) * ph;
+
+      const pricePts = rows.map((r, i) => `${x(i).toFixed(1)},${yP(r.brent_usd).toFixed(1)}`).join(' ');
+      const probPts = rows.map((r, i) => `${x(i).toFixed(1)},${yProb(r.tail_shock_prob).toFixed(1)}`).join(' ');
+      const regimeColor = (reg) => reg === 'Crisis' ? '#ff7181' : reg === 'Elevated-Stress' ? '#ffbd69' : '#62e6b5';
+
+      const dots = rows.map((r, i) => `
+        <circle cx="${x(i).toFixed(1)}" cy="${yP(r.brent_usd).toFixed(1)}" r="4" fill="${regimeColor(r.regime)}"
+          data-info="${esc(`${r.date} | Brent $${r.brent_usd} | ${r.regime} | Tail Prob ${(r.tail_shock_prob*100).toFixed(1)}% | HAR Vol ${r.pred_fwd_vol_5}%`)}" />`).join('');
+
+      document.querySelector('#ts-chart').innerHTML = `
+        <svg viewBox="0 0 ${w} ${h}">
+          <line x1="${pad.l}" y1="${pad.t}" x2="${pad.l}" y2="${h - pad.b}" stroke="#395276" />
+          <line x1="${pad.l}" y1="${h - pad.b}" x2="${w - pad.r}" y2="${h - pad.b}" stroke="#395276" />
+          <polyline fill="none" stroke="#4ea1ff" stroke-width="2.2" points="${pricePts}" />
+          <polyline fill="none" stroke="#ffbd69" stroke-width="1.8" stroke-dasharray="4 3" points="${probPts}" />
+          ${dots}
+          <text x="${pad.l}" y="${pad.t - 3}" fill="#4ea1ff" font-size="11">Brent $${pMax.toFixed(1)} (solid)</text>
+          <text x="${w - pad.r - 150}" y="${pad.t - 3}" fill="#ffbd69" font-size="11">Tail-Shock Prob 0–100% (dashed)</text>
+          <text x="${pad.l}" y="${h - 6}" fill="#91a0b8" font-size="11">${esc(rows[0].date)}</text>
+          <text x="${w - pad.r - 68}" y="${h - 6}" fill="#91a0b8" font-size="11">${esc(rows[rows.length - 1].date)}</text>
+        </svg>`;
+
+      document.querySelectorAll('#ts-chart circle').forEach(c => {
+        c.addEventListener('mouseenter', (e) => { tip.textContent = c.dataset.info; tip.style.display = 'block'; tip.style.left = `${e.clientX + 12}px`; tip.style.top = `${e.clientY - 24}px`; });
+        c.addEventListener('mouseleave', () => { tip.style.display = 'none'; });
+      });
+    }
+
+    function renderBars(el, items, maxVal, colorFn) {
+      el.innerHTML = items.map(({ label, value, text }) => `
+        <div class="bar-row">
+          <div>${esc(label)}</div>
+          <div class="bar-track"><div class="bar-fill" style="width:${Math.min(100, (Math.abs(value) / Math.max(maxVal, 1e-6)) * 100).toFixed(1)}%;background:${colorFn(value)}"></div></div>
+          <div style="text-align:right">${esc(text ?? value)}</div>
+        </div>`).join('');
+    }
+
     async function load() {
       try {
         const [health, d] = await Promise.all([get('/health'), get('/api/dashboard')]);
         document.querySelector('#status').innerHTML = `<strong class="${health.status === 'online' ? 'ok' : 'warn'}">${esc(health.status.toUpperCase())}</strong> · ${esc(d.data_summary.date_range[0])} to ${esc(d.data_summary.date_range[1])} · ${esc(d.data_summary.n_supervised_rows)} supervised days`;
         const lr = d.latest_reading;
+        const cal = d.walk_forward_summary.tail_shock_avg.logistic_calibrated || d.walk_forward_summary.tail_shock_avg.logistic_balanced;
         document.querySelector('#summary').innerHTML = [
           ['Latest Brent', `$${lr.brent_usd}`],
-          ['Regime', lr.regime],
+          ['GMM Regime', lr.regime],
           ['5d Tail-Shock Prob', `${(lr.fwd_5d_tail_shock_prob * 100).toFixed(1)}%`],
           ['5d HAR-RV Forecast', `${lr.fwd_5d_vol_forecast_har}%`],
           ['HAR-RV WF R²', d.walk_forward_summary.volatility_avg.har_rv_baseline.r2],
-          ['Logistic WF ROC-AUC', d.walk_forward_summary.tail_shock_avg.logistic_baseline.roc_auc],
+          ['Calibrated LR Brier', cal.brier],
         ].map(([k,v]) => `<div class="card" style="margin:0"><div class="muted">${esc(k)}</div><div class="value">${esc(v)}</div></div>`).join('');
 
-        const vol = d.walk_forward_summary.volatility_avg;
-        const cls = d.walk_forward_summary.tail_shock_avg;
-        document.querySelector('#benchmarks').innerHTML = `
-          <table><thead><tr><th>Task</th><th>Model</th><th>Primary Metrics</th></tr></thead><tbody>
-            <tr><td>5d Realized Vol</td><td>HAR-RV (OLS Baseline)</td><td>MAE ${esc(vol.har_rv_baseline.mae)}% · RMSE ${esc(vol.har_rv_baseline.rmse)}% · R² ${esc(vol.har_rv_baseline.r2)}</td></tr>
-            <tr><td>5d Realized Vol</td><td>LSTM (2-Layer)</td><td>MAE ${esc(vol.lstm.mae)}% · RMSE ${esc(vol.lstm.rmse)}% · R² ${esc(vol.lstm.r2)}</td></tr>
-            <tr><td>5d Realized Vol</td><td>Persistence Baseline</td><td>MAE ${esc(vol.persistence_baseline.mae)}% · RMSE ${esc(vol.persistence_baseline.rmse)}% · R² ${esc(vol.persistence_baseline.r2)}</td></tr>
-            <tr><td>5d Realized Vol</td><td>XGBoost Regressor</td><td>MAE ${esc(vol.xgboost.mae)}% · RMSE ${esc(vol.xgboost.rmse)}% · R² ${esc(vol.xgboost.r2)}</td></tr>
-            <tr><td>5d Tail Crash (&le;-4.5%)</td><td>Logistic Regression</td><td>ROC-AUC ${esc(cls.logistic_baseline.roc_auc)} · PR-AUC ${esc(cls.logistic_baseline.pr_auc)} · F1 ${esc(cls.logistic_baseline.f1)}</td></tr>
-            <tr><td>5d Tail Crash (&le;-4.5%)</td><td>Random Forest</td><td>ROC-AUC ${esc(cls.random_forest.roc_auc)} · PR-AUC ${esc(cls.random_forest.pr_auc)} · F1 ${esc(cls.random_forest.f1)}</td></tr>
-            <tr><td>5d Tail Crash (&le;-4.5%)</td><td>XGBoost Classifier</td><td>ROC-AUC ${esc(cls.xgboost.roc_auc)} · PR-AUC ${esc(cls.xgboost.pr_auc)} · F1 ${esc(cls.xgboost.f1)}</td></tr>
-          </tbody></table>`;
+        renderTimeSeries(d.recent_observations);
 
-        document.querySelector('#recent').innerHTML = `<table><thead><tr><th>Date</th><th>Brent</th><th>Ret %</th><th>RV-21 %</th><th>VIX</th><th>Regime</th><th>5d Tail Prob</th><th>5d Vol XGB</th></tr></thead><tbody>${(d.recent_observations || []).slice(-12).reverse().map(x => `<tr><td>${esc(x.date)}</td><td>$${esc(x.brent_usd)}</td><td>${esc(x.brent_ret)}</td><td>${esc(x.rv_21)}</td><td>${esc(x.vix)}</td><td>${esc(x.regime)}</td><td>${(x.tail_shock_prob*100).toFixed(1)}%</td><td>${esc(x.pred_fwd_vol_5)}%</td></tr>`).join('')}</tbody></table>`;
+        const vol = d.walk_forward_summary.volatility_avg;
+        renderBars(document.querySelector('#vol-chart'), [
+          { label: 'HAR-RV (OLS)', value: vol.har_rv_baseline.rmse, text: `${vol.har_rv_baseline.rmse}% (R² ${vol.har_rv_baseline.r2})` },
+          { label: 'LSTM (2-Layer)', value: vol.lstm.rmse, text: `${vol.lstm.rmse}% (R² ${vol.lstm.r2})` },
+          { label: 'Persistence', value: vol.persistence_baseline.rmse, text: `${vol.persistence_baseline.rmse}%` },
+          { label: 'XGBoost', value: vol.xgboost.rmse, text: `${vol.xgboost.rmse}%` },
+        ], 2.2, (v) => v < 1.35 ? '#62e6b5' : v < 1.6 ? '#4ea1ff' : '#ff7181');
+
+        const cls = d.walk_forward_summary.tail_shock_avg;
+        renderBars(document.querySelector('#cls-chart'), [
+          { label: 'LR (Chrono Calibrated)', value: cls.logistic_calibrated.roc_auc, text: `AUC ${cls.logistic_calibrated.roc_auc} · Brier ${cls.logistic_calibrated.brier}` },
+          { label: 'LR (Balanced)', value: cls.logistic_balanced.roc_auc, text: `AUC ${cls.logistic_balanced.roc_auc} · Brier ${cls.logistic_balanced.brier}` },
+          { label: 'Random Forest', value: cls.random_forest.roc_auc, text: `AUC ${cls.random_forest.roc_auc} · Brier ${cls.random_forest.brier}` },
+          { label: 'XGBoost', value: cls.xgboost.roc_auc, text: `AUC ${cls.xgboost.roc_auc} · Brier ${cls.xgboost.brier}` },
+        ], 0.8, () => '#4ea1ff');
+
+        const gd = d.gmm_diagnostics || {};
+        const ap = d.anomaly_proxy_eval || {};
+        document.querySelector('#diag-box').innerHTML = `<table><tbody>
+          <tr><td>GMM Silhouette Score</td><td>${esc(gd.silhouette_score)}</td></tr>
+          <tr><td>GMM Davies-Bouldin Index</td><td>${esc(gd.davies_bouldin_index)}</td></tr>
+          <tr><td>GMM Multi-Seed Stability (ARI)</td><td>${esc(gd.mean_seed_ari)}</td></tr>
+          <tr><td>IF Crisis-Window Capture (Proxy)</td><td>${esc(ap.crisis_capture_rate_pct)}% (${esc(ap.crisis_lift_over_calm)}x lift)</td></tr>
+          <tr><td>IF Non-Crisis Flag Rate</td><td>${esc(ap.non_crisis_flag_rate_pct)}%</td></tr>
+        </tbody></table>`;
+
+        const shapItems = Object.entries(d.shap_importance || {}).slice(0, 7).map(([k, v]) => ({ label: k, value: v, text: v.toFixed(4) }));
+        renderBars(document.querySelector('#shap-global'), shapItems, shapItems[0]?.value || 1, () => '#62e6b5');
       } catch (e) { document.querySelector('#status').innerHTML = `<span class="error">Backend unavailable:</span> ${esc(e.message)}`; }
     }
+
     document.querySelector('#predict-form').addEventListener('submit', async (event) => {
       event.preventDefault();
       const raw = Object.fromEntries(new FormData(event.currentTarget));
@@ -98,7 +192,22 @@
       try {
         const res = await fetch('/api/predict', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body)});
         if (!res.ok) throw new Error(`${res.status} ${res.statusText}`);
-        out.textContent = JSON.stringify(await res.json(), null, 2);
+        const data = await res.json();
+        out.textContent = JSON.stringify(data, null, 2);
+        const viz = document.querySelector('#prediction-viz');
+        viz.innerHTML = `<div class="grid" style="margin:8px 0">
+          <div class="card" style="margin:0"><div class="muted">Date / Brent</div><div class="value">${esc(data.date)} · $${esc(data.brent_usd)}</div></div>
+          <div class="card" style="margin:0"><div class="muted">Regime / Anomaly</div><div class="value">${esc(data.regime)} · ${data.is_anomaly ? 'ANOMALY' : 'Normal'}</div></div>
+          <div class="card" style="margin:0"><div class="muted">5d Tail-Shock Prob (LR)</div><div class="value">${(data.fwd_5d_tail_shock_prob * 100).toFixed(1)}%</div></div>
+          <div class="card" style="margin:0"><div class="muted">5d Vol Forecast (HAR-RV)</div><div class="value">${esc(data.fwd_5d_vol_forecast_har)}%</div></div>
+        </div><div id="pred-shap"></div>`;
+        const maxS = Math.max(...data.top_shap_drivers.map(x => Math.abs(x.shap)), 1e-4);
+        renderBars(document.querySelector('#pred-shap'), data.top_shap_drivers.map(x => ({
+          label: `${x.feature} (${x.value})`,
+          value: Math.abs(x.shap),
+          text: (x.shap >= 0 ? '+' : '') + x.shap.toFixed(4),
+          raw: x.shap,
+        })), maxS, (v) => '#4ea1ff');
       } catch (e) { out.textContent = `Prediction failed: ${e.message}`; }
     });
     load();

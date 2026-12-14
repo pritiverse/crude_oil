@@ -35,10 +35,13 @@ class TestCrudeOilPipeline(unittest.TestCase):
         self.assertTrue(RESULTS_PATH.exists(), "Run `python -m src.train` first")
         data = json.loads(RESULTS_PATH.read_text(encoding="utf-8"))
         self.assertEqual(data["walk_forward"]["embargo_days"], HORIZON)
+        self.assertIn("gmm_diagnostics", data)
+        self.assertIn("anomaly_proxy_eval", data)
         for fold in data["walk_forward"]["folds"]:
             self.assertLess(fold["train_end"], fold["test_start"])
             self.assertIn("har_rv_baseline", fold["volatility_forecast"])
-            self.assertIn("logistic_baseline", fold["tail_shock"])
+            self.assertIn("logistic_calibrated", fold["tail_shock"])
+            self.assertIn("logistic_balanced", fold["tail_shock"])
 
     def test_api_endpoints(self) -> None:
         """Verify FastAPI model loading, dashboard payload, and /api/predict modes."""

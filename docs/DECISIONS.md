@@ -14,3 +14,8 @@
 - **Problem:** `yfinance`, `pytest`, `matplotlib`, and `hmmlearn` are not installed in `venv`.
 - **Chosen Approach:** Use `requests` (FRED), `sklearn.mixture.GaussianMixture`, `xgboost`, `tensorflow.keras`, `statsmodels`, `shap`, and Python's built-in `unittest` to avoid unnecessary environment changes.
 - **Status:** Active.
+
+## DEC-004 (2026-12-14): Chronological 80/20 + 5-Day Embargo Calibration
+- **Problem:** `CalibratedClassifierCV(..., cv=3)` uses `StratifiedKFold`, mixing earlier and later training dates during Platt scaling.
+- **Chosen Approach:** Split each training fold chronologically into an earlier 80% base-training slice (for `StandardScaler` + `LogisticRegression`), a 5-day embargo, and a later 20% calibration slice (`CalibratedClassifierCV(..., method="sigmoid", cv="prefit")`), keeping `Balanced LogisticRegression` as a separate benchmark.
+- **Status:** Active.

@@ -64,7 +64,7 @@ def load_models() -> None:
         cls_bundle = joblib.load(cls_p)
         lr_bundle = joblib.load(lr_p)
         vol_bundle = joblib.load(vol_p)
-        shap_explainer = shap.TreeExplainer(cls_bundle["model"])
+        shap_explainer = shap.LinearExplainer(lr_bundle["linear_model"], lr_bundle["shap_background"])
 
 
 def load_results() -> dict:
@@ -106,8 +106,10 @@ def get_dashboard():
     return {
         "data_summary": data["data_summary"],
         "walk_forward_summary": data["walk_forward"]["summary"],
+        "gmm_diagnostics": data.get("gmm_diagnostics", {}),
+        "anomaly_proxy_eval": data.get("anomaly_proxy_eval", {}),
         "latest_reading": data["latest_reading"],
-        "recent_observations": data["recent_observations"][-30:],
+        "recent_observations": data["recent_observations"],
         "shap_importance": data["shap_importance"],
     }
 
@@ -174,11 +176,12 @@ def predict_market_risk(req: PredictRequest):
     comp = int(gmm_bundle["model"].predict(gmm_s)[0])
     regime = gmm_bundle["mapping"][comp]
 
-    # 3. 5-day tail-shock probability (Logistic Regression primary + XGBoost SHAP drivers)
+    # 3. 5-day tail-shock probability (calibrated LogisticRegression primary + Linear SHAP drivers)
     X_cls = row[FEATURE_COLS].values
-    tail_prob_lr = float(lr_bundle["model"].predict_proba(lr_bundle["scaler"].transform(X_cls))[0, 1])
+    X_cls_s = lr_bundle["scaler"].transform(X_cls)
+    tail_prob_lr = float(lr_bundle["model"].predict_proba(X_cls_s)[0, 1])
     tail_prob_xgb = float(cls_bundle["model"].predict_proba(X_cls)[0, 1])
-    shap_vals = shap_explainer.shap_values(X_cls)[0]
+    shap_vals = shap_explainer.shap_values(X_cls_s)[0]
     top_drivers = [
         {"feature": f, "value": round(float(row[f].iloc[0]), 4), "shap": round(float(s), 4)}
         for f, s in sorted(zip(FEATURE_COLS, shap_vals), key=lambda x: -abs(x[1]))[:5]
