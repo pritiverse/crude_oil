@@ -1,0 +1,44 @@
+{
+  "source": "FRED (Federal Reserve Economic Data) public CSV endpoints",
+  "series": {
+    "DCOILBRENTEU": "brent_usd",
+    "DCOILWTICO": "wti_usd",
+    "VIXCLS": "vix",
+    "DGS10": "treasury_10y"
+  },
+  "output_path": "C:\\Users\\priti\\Documents\\crude_oil_project\\data\\raw\\market_daily.csv",
+  "sha256": "2378a15efcf23a166fb4faeb6f9a5d031f56019b0694d2712b92724108bc7fff",
+  "n_rows": 8482,
+  "date_min": "1990-01-02",
+  "date_max": "2026-12-08",
+  "duplicates": 0,
+  "nulls_after_cleaning": {
+    "date": 0,
+    "brent_usd": 0,
+    "wti_usd": 0,
+    "vix": 0,
+    "treasury_10y": 0
+  },
+  "summary_stats": {
+    "brent_usd": {
+      "min": 9.1,
+      "median": 57.835,
+      "max": 143.95
+    },
+    "wti_usd": {
+      "min": -36.98,
+      "median": 55.135,
+      "max": 145.31
+    },
+    "vix": {
+      "min": 9.14,
+      "median": 17.56,
+      "max": 82.69
+    },
+    "treasury_10y": {
+      "min": 0.52,
+      "median": 4.055,
+      "max": 9.09
+    }
+  }
+}

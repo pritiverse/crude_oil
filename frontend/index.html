@@ -1,0 +1,107 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Crude Oil Shock & Volatility Monitor</title>
+  <style>
+    :root { color-scheme: dark; font-family: Inter, system-ui, sans-serif; background:#0b1220; color:#e6edf7; }
+    body { max-width:1150px; margin:0 auto; padding:28px; }
+    h1 { margin-bottom:4px; } h2 { font-size:1.1rem; margin-top:0; }
+    .muted { color:#91a0b8; font-size:.9rem; }
+    .grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(190px,1fr)); gap:14px; margin:18px 0; }
+    .card { background:#131e31; border:1px solid #263754; border-radius:12px; padding:18px; margin-bottom:14px; }
+    .value { font-size:1.45rem; font-weight:700; margin-top:6px; }
+    table { width:100%; border-collapse:collapse; font-size:.9rem; }
+    th,td { text-align:left; padding:8px; border-bottom:1px solid #263754; }
+    .ok { color:#62e6b5; } .warn { color:#ffbd69; } .error { color:#ff7181; }
+    form { display:grid; grid-template-columns:repeat(auto-fit,minmax(150px,1fr)); gap:10px; }
+    label { color:#91a0b8; font-size:.82rem; }
+    input,button { width:100%; box-sizing:border-box; padding:9px; margin-top:4px; border-radius:7px; border:1px solid #395276; background:#0b1220; color:#e6edf7; }
+    button { background:#2864c7; border:0; cursor:pointer; font-weight:700; }
+    pre { white-space:pre-wrap; word-break:break-word; color:#b9c8df; font-size:.85rem; }
+  </style>
+</head>
+<body>
+  <h1>Crude Oil Shock &amp; Volatility Monitor</h1>
+  <div class="muted">Real FRED daily data (Brent, WTI, VIX, 10Y Treasury) · Leakage-free walk-forward validation with 5-day embargo</div>
+  <div id="status" class="card" style="margin-top:14px">Loading…</div>
+
+  <section class="grid" id="summary"></section>
+
+  <section class="card">
+    <h2>Walk-Forward Model vs. Baseline Comparison (5 Expanding Folds)</h2>
+    <div id="benchmarks">Loading…</div>
+  </section>
+
+  <section class="card">
+    <h2>Scenario / Date Risk Prediction (<code>POST /api/predict</code>)</h2>
+    <div class="muted" style="margin-bottom:10px">Leave blank for the latest trading day, enter a historical date, or override spot/macro values to stress-test.</div>
+    <form id="predict-form">
+      <label>Date (optional)<input name="date" type="text" placeholder="YYYY-MM-DD"></label>
+      <label>Brent USD<input name="brent_usd" type="number" step="any" placeholder="latest"></label>
+      <label>WTI USD<input name="wti_usd" type="number" step="any" placeholder="latest"></label>
+      <label>VIX<input name="vix" type="number" step="any" placeholder="latest"></label>
+      <label>10Y Yield<input name="treasury_10y" type="number" step="any" placeholder="latest"></label>
+      <div><label>&nbsp;</label><button type="submit">Run Risk Check</button></div>
+    </form>
+    <pre id="prediction">Submit to call /api/predict.</pre>
+  </section>
+
+  <section class="card">
+    <h2>Recent Trading Days</h2>
+    <div id="recent">Loading…</div>
+  </section>
+
+  <script>
+    const get = (url) => fetch(url).then(r => { if (!r.ok) throw new Error(`${r.status} ${r.statusText}`); return r.json(); });
+    const esc = (v) => String(v ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+    async function load() {
+      try {
+        const [health, d] = await Promise.all([get('/health'), get('/api/dashboard')]);
+        document.querySelector('#status').innerHTML = `<strong class="${health.status === 'online' ? 'ok' : 'warn'}">${esc(health.status.toUpperCase())}</strong> · ${esc(d.data_summary.date_range[0])} to ${esc(d.data_summary.date_range[1])} · ${esc(d.data_summary.n_supervised_rows)} supervised days`;
+        const lr = d.latest_reading;
+        document.querySelector('#summary').innerHTML = [
+          ['Latest Brent', `$${lr.brent_usd}`],
+          ['Regime', lr.regime],
+          ['5d Tail-Shock Prob', `${(lr.fwd_5d_tail_shock_prob * 100).toFixed(1)}%`],
+          ['5d HAR-RV Forecast', `${lr.fwd_5d_vol_forecast_har}%`],
+          ['HAR-RV WF R²', d.walk_forward_summary.volatility_avg.har_rv_baseline.r2],
+          ['Logistic WF ROC-AUC', d.walk_forward_summary.tail_shock_avg.logistic_baseline.roc_auc],
+        ].map(([k,v]) => `<div class="card" style="margin:0"><div class="muted">${esc(k)}</div><div class="value">${esc(v)}</div></div>`).join('');
+
+        const vol = d.walk_forward_summary.volatility_avg;
+        const cls = d.walk_forward_summary.tail_shock_avg;
+        document.querySelector('#benchmarks').innerHTML = `
+          <table><thead><tr><th>Task</th><th>Model</th><th>Primary Metrics</th></tr></thead><tbody>
+            <tr><td>5d Realized Vol</td><td>HAR-RV (OLS Baseline)</td><td>MAE ${esc(vol.har_rv_baseline.mae)}% · RMSE ${esc(vol.har_rv_baseline.rmse)}% · R² ${esc(vol.har_rv_baseline.r2)}</td></tr>
+            <tr><td>5d Realized Vol</td><td>LSTM (2-Layer)</td><td>MAE ${esc(vol.lstm.mae)}% · RMSE ${esc(vol.lstm.rmse)}% · R² ${esc(vol.lstm.r2)}</td></tr>
+            <tr><td>5d Realized Vol</td><td>Persistence Baseline</td><td>MAE ${esc(vol.persistence_baseline.mae)}% · RMSE ${esc(vol.persistence_baseline.rmse)}% · R² ${esc(vol.persistence_baseline.r2)}</td></tr>
+            <tr><td>5d Realized Vol</td><td>XGBoost Regressor</td><td>MAE ${esc(vol.xgboost.mae)}% · RMSE ${esc(vol.xgboost.rmse)}% · R² ${esc(vol.xgboost.r2)}</td></tr>
+            <tr><td>5d Tail Crash (&le;-4.5%)</td><td>Logistic Regression</td><td>ROC-AUC ${esc(cls.logistic_baseline.roc_auc)} · PR-AUC ${esc(cls.logistic_baseline.pr_auc)} · F1 ${esc(cls.logistic_baseline.f1)}</td></tr>
+            <tr><td>5d Tail Crash (&le;-4.5%)</td><td>Random Forest</td><td>ROC-AUC ${esc(cls.random_forest.roc_auc)} · PR-AUC ${esc(cls.random_forest.pr_auc)} · F1 ${esc(cls.random_forest.f1)}</td></tr>
+            <tr><td>5d Tail Crash (&le;-4.5%)</td><td>XGBoost Classifier</td><td>ROC-AUC ${esc(cls.xgboost.roc_auc)} · PR-AUC ${esc(cls.xgboost.pr_auc)} · F1 ${esc(cls.xgboost.f1)}</td></tr>
+          </tbody></table>`;
+
+        document.querySelector('#recent').innerHTML = `<table><thead><tr><th>Date</th><th>Brent</th><th>Ret %</th><th>RV-21 %</th><th>VIX</th><th>Regime</th><th>5d Tail Prob</th><th>5d Vol XGB</th></tr></thead><tbody>${(d.recent_observations || []).slice(-12).reverse().map(x => `<tr><td>${esc(x.date)}</td><td>$${esc(x.brent_usd)}</td><td>${esc(x.brent_ret)}</td><td>${esc(x.rv_21)}</td><td>${esc(x.vix)}</td><td>${esc(x.regime)}</td><td>${(x.tail_shock_prob*100).toFixed(1)}%</td><td>${esc(x.pred_fwd_vol_5)}%</td></tr>`).join('')}</tbody></table>`;
+      } catch (e) { document.querySelector('#status').innerHTML = `<span class="error">Backend unavailable:</span> ${esc(e.message)}`; }
+    }
+    document.querySelector('#predict-form').addEventListener('submit', async (event) => {
+      event.preventDefault();
+      const raw = Object.fromEntries(new FormData(event.currentTarget));
+      const body = {};
+      if (raw.date) body.date = raw.date.trim();
+      for (const k of ['brent_usd','wti_usd','vix','treasury_10y']) {
+        if (raw[k] !== '') body[k] = Number(raw[k]);
+      }
+      const out = document.querySelector('#prediction'); out.textContent = 'Calling model…';
+      try {
+        const res = await fetch('/api/predict', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body)});
+        if (!res.ok) throw new Error(`${res.status} ${res.statusText}`);
+        out.textContent = JSON.stringify(await res.json(), null, 2);
+      } catch (e) { out.textContent = `Prediction failed: ${e.message}`; }
+    });
+    load();
+  </script>
+</body>
+</html>
